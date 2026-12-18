@@ -68,7 +68,7 @@ The page refuses anything outside these limits with a message that says which li
 Other things to know:
 
 - **A hard puzzle can need more time than the limits allow.** In the worst case, the number of states to search grows exponentially with the number of nodes. The page then stops at the timeout or Max States and says so, with a lower bound.
-- **The page can pause briefly on very large models.** It hands control back to the browser about every 16 ms, but one try of a single flip cannot be split, and on a deliberately heavy model (128 nodes whose conditions each name 120 nodes) one try took up to 0.08 s in Node.js, and the page paused for up to 0.33 s at a time in Chrome on the test computer (0.22 s and 0.33 s in two runs).
+- **The page can pause briefly on very large models.** It hands control back to the browser about every 16 ms, but one try of a single flip cannot be split, and on a deliberately heavy model (128 nodes whose conditions each name 120 nodes) one try took up to 0.08 s in Node.js, and browsers paused for 0.15 to 0.33 s at a time (Chrome, Firefox and Safari's engine, WebKit).
 - **Decimal costs are added in floating point,** so a total can differ from exact arithmetic in the last digits. Whole-number costs are added exactly.
 - **OPTIMAL means optimal within Max Steps.** A cheaper plan with more flips may exist; raise Max Steps to look for it.
 
@@ -82,12 +82,11 @@ Every check here runs on computers anyone can use: this project's own test compu
 | The presets' stated answers | `npm test`: Preset 1 costs 11 (16 with Max Steps 4 or 5), Preset 2 costs 9, and the 80-node preset costs 16, which the brute-force search confirms |
 | Every plan shown is valid | `npm test`: every plan is replayed by the test's own checker, and the page's checker agrees |
 | The lower bound is honest when a search stops early | `npm test`: 320 runs stopped by Max States and 334 stopped by the timeout (110 of them after finding a plan, many in the middle of an expansion, using a test clock) never reported a bound above the true best cost |
-| The timeout is kept, and Stop works at once | `npm test`: the heavy 128-node model with a 1,000 ms timeout finished after 1,017 to 1,089 ms in four runs; Stop reports within the click. In Chrome for Testing 158 on 18 December 2026, Stop took 0.18 to 0.24 s |
+| The timeout is kept, and Stop works at once | `npm test`: the heavy 128-node model with a 1,000 ms timeout finished after 1,017 to 1,089 ms in four runs; Stop reports within the click. In the browsers below, Stop took 0.06 to 0.24 s, and the longest pause while solving was 0.15 to 0.33 s |
 | Every limit is enforced at its exact edge | `npm test` |
-| Loads nothing, sends nothing, from a file or a web server; no errors | Tested automatically in Chrome for Testing 158 on 18 December 2026 |
-| Typed HTML stays text; added code doesn't run | Tested automatically in Chrome; Chrome also refuses to turn text into HTML (Trusted Types) |
+| On screen: loads nothing and sends nothing, from a file or a web server, with no errors; the presets, bad input and Stop work | Tested automatically on 18 December 2026 in Chrome for Testing 158 on this project's test computer, and on GitHub in Chrome for Testing 153, Firefox 155 and WebKit 26.6 (Safari's engine); see [Actions](https://github.com/wzhang40/boolean-cost-solver/actions) |
+| Typed HTML stays text; added code doesn't run | Tested automatically in the same browsers; all of them also refuse to turn text into HTML (Trusted Types) |
 | The tests catch real faults | `node tests/faults.mjs` puts in 9 faults, 5 of them bugs found in earlier versions; all 9 make the tests fail. The random puzzles alone missed one (a state reached again in fewer flips), so a hand-built puzzle now covers it |
-| Firefox and Safari's engine (WebKit) | Run on GitHub after each push; see [Actions](https://github.com/wzhang40/boolean-cost-solver/actions) |
 | iPhone Lockdown Mode | Only expected: the page uses no WebAssembly, WebGL, web fonts or Web Audio. Not tried on a device |
 
 ## Files

@@ -21,7 +21,7 @@ Major decisions in this project, newest last. Small, obvious choices don't need 
 - **Context:** The search read the clock only every 64 expansions. On a model with 128 nodes and long conditions, one expansion took about 3 seconds, so a 1-second timeout froze the page for about 200 seconds.
 - **Options:** (a) read the clock after every expansion (still freezes for seconds); (b) cap the total size of all conditions; (c) keep the expansion's place (`expNode`, `expRule`) between time slices, and read the clock before every unit of work.
 - **Decision:** (c). It fixes the cause without new limits, and the timeout and Stop now hold on any model within the stated limits.
-- **Trade-offs:** About 20 more lines in the search loop. One try of a single flip still can't be split: on a deliberately heavy model it takes up to 0.08 s in Node.js, with pauses up to about 0.3 s in Chrome. If slow phones show longer pauses, add (b).
+- **Trade-offs:** About 20 more lines in the search loop. One try of a single flip still can't be split: on a deliberately heavy model it takes up to 0.08 s in Node.js, with pauses up to about 0.3 s in browsers. If slow phones show longer pauses, add (b).
 
 ## D4. Refuse out-of-range input; new limits on thresholds, costs and input size (2026-12-18)
 

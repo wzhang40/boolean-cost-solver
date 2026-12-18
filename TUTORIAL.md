@@ -87,7 +87,7 @@ Before a plan is shown, `verifyPlan()` replays it from the start on the original
 
 ## 9. The page
 
-`readSetting()` refuses a setting outside its stated range, rather than quietly changing it. All text is put on the page with `textContent` and `createElement`, never as HTML, so typed `<b>` or `<script>` stays plain text. The security policy at the top of the file allows only this file's own script and style, identified by their SHA-256 fingerprints, and allows no network connection at all. In Chrome it also turns on Trusted Types, which refuse any attempt to turn text into HTML or code.
+`readSetting()` refuses a setting outside its stated range, rather than quietly changing it. All text is put on the page with `textContent` and `createElement`, never as HTML, so typed `<b>` or `<script>` stays plain text. The security policy at the top of the file allows only this file's own script and style, identified by their SHA-256 fingerprints, and allows no network connection at all. It also turns on Trusted Types, which make the browser refuse any attempt to turn text into HTML or code (current Chrome, Firefox and Safari's engine all did, in the tests).
 
 ## 10. How to check it yourself
 

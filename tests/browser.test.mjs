@@ -190,7 +190,7 @@ for (const engine of ENGINES) {
       await context.close();
     });
 
-    test("the policy is in force: added code does not run, and Chromium refuses HTML from text", async () => {
+    test("the policy is in force: added code does not run, and the browser refuses HTML from text", async () => {
       const { page, context } = await open();
       const result = await page.evaluate(() => {
         const attempt = (f) => { try { f(); return "allowed"; } catch (e) { return e.name; } };
@@ -204,7 +204,8 @@ for (const engine of ENGINES) {
       });
       console.log(`# ${engine}: ${JSON.stringify(result)}`);
       assert.equal(result.ran, false);
-      if (engine === "chromium") assert.deepEqual([result.html, result.script], ["TypeError", "TypeError"]);
+      // Trusted Types: Chrome for Testing 153 and 158, Firefox 155 and WebKit 26.6 all enforce it.
+      assert.deepEqual([result.html, result.script], ["TypeError", "TypeError"]);
       await context.close();
     });
   });
