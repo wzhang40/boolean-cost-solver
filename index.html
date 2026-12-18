@@ -1,0 +1,1640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wn4q4twL/QJ1eZpYZc6oqwdQhygGLQJrWHDKLIPLIzY='; style-src 'sha256-j1NwWOa51KIgWUdiyE2BPNgh1uoxbCKfq9jlbDdQZNM='; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'">
+<title>Offline Boolean Dependency Cost Solver</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --border: #334155;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --err: #ef4444;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 14px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.25rem; }
+  .sub { color: var(--muted); margin: 0 0 12px; font-size: 0.88rem; }
+  .grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  label { font-size: 0.82rem; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+  input[type="text"], input[type="number"], textarea {
+    background: #0b1220;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 7px 9px;
+    font-family: var(--mono);
+    font-size: 13px;
+  }
+  input[type="number"] { width: 100px; }
+  input[type="text"] { min-width: 160px; flex: 1; }
+  textarea {
+    width: 100%;
+    min-height: 310px;
+    resize: vertical;
+    white-space: pre;
+    overflow-x: auto;
+    line-height: 1.4;
+  }
+  button {
+    background: #0284c7;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 13px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { background: #0369a1; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.sec { background: #334155; color: var(--text); }
+  button.sec:hover { background: #475569; }
+  button.danger { background: #b91c1c; }
+  button.danger:hover { background: #991b1b; }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    margin-right: 6px;
+  }
+  .b-ok { background: rgba(34, 197, 94, 0.2); color: var(--ok); }
+  .b-warn { background: rgba(245, 158, 11, 0.2); color: var(--warn); }
+  .b-err { background: rgba(239, 68, 68, 0.2); color: var(--err); }
+  .b-info { background: rgba(56, 189, 248, 0.2); color: var(--accent); }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 8px;
+    margin: 10px 0;
+  }
+  .stat {
+    background: #0b1220;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 7px 9px;
+  }
+  .stat .k { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+  .stat .v { font-family: var(--mono); font-size: 14px; font-weight: 600; margin-top: 2px; }
+  table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12.5px; margin-top: 8px; }
+  th, td { text-align: left; padding: 6px 7px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  .help {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 8px;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+  }
+  code { font-family: var(--mono); color: #cbd5e1; }
+  a { color: var(--accent); }
+  .errbox {
+    background: rgba(239, 68, 68, 0.14);
+    border: 1px solid var(--err);
+    color: #fecaca;
+    padding: 9px;
+    border-radius: 6px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    white-space: pre-wrap;
+  }
+  .grow { flex: 1; }
+  .actions { margin-top: 10px; margin-bottom: 0; }
+  .hint { color: var(--muted); margin: 0; }
+  #liveStatus { font-size: 12.5px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Offline Boolean Dependency Minimum-Cost Solver</h1>
+  <p class="sub">Pure single-file JS &bull; Exact depth-capped A* with admissible h<sub>max</sub> &bull; Hard RAM/time caps &bull; Independent verifier &bull; <a href="https://github.com/wzhang40/boolean-cost-solver">Source, guide and tests</a></p>
+
+  <div class="grid">
+    <div class="card">
+      <div class="row">
+        <button type="button" class="sec" id="btnPreset1">Preset 1: Reversible Lock</button>
+        <button type="button" class="sec" id="btnPreset2">Preset 2: Cardinality &amp; XOR</button>
+        <button type="button" class="sec" id="btnPreset3">Preset 3: 80-Node Stress</button>
+      </div>
+
+      <div class="row">
+        <label class="grow">
+          Goal Expression
+          <input type="text" id="goalInput" value="Y" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">
+        </label>
+        <label>
+          Max Steps (1-30)
+          <input type="number" id="maxStepsInput" value="10" min="1" max="30">
+        </label>
+        <label>
+          Timeout ms (50-10000)
+          <input type="number" id="timeoutInput" value="1000" min="50" max="10000" step="50">
+        </label>
+        <label>
+          Max States (1000-250000)
+          <input type="number" id="maxStatesInput" value="150000" min="1000" max="250000" step="10000">
+        </label>
+      </div>
+
+      <label>
+        Nodes &amp; Rules (<code>NAME ; INIT ; COST_0to1 ; DEP_0to1 ; COST_1to0 ; DEP_1to0</code>)
+        <textarea id="rulesInput" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+      </label>
+
+      <div class="row actions">
+        <button type="button" id="btnSolve">Solve</button>
+        <button type="button" class="danger" id="btnStop" disabled>Stop</button>
+        <span id="liveStatus"></span>
+      </div>
+
+      <div class="help">
+        <strong>Syntax:</strong> One node per line, fields separated by <code>;</code>. Comments start with <code>#</code>.
+        Set cost to <code>-</code> (or blank) to forbid a flip. Blank dep means <code>TRUE</code>.
+        Operators: <code>AND</code>/<code>&amp;</code>/<code>&amp;&amp;</code>, <code>OR</code>/<code>|</code>/<code>||</code>, <code>XOR</code>/<code>^</code>, <code>NOT</code>/<code>!</code>/<code>~</code>,
+        <code>ATLEAST(m, ...)</code>, <code>ATMOST(m, ...)</code>, <code>EXACT(m, ...)</code>, <code>TRUE</code>, <code>FALSE</code>.
+        <br><strong>Limits:</strong> 128 nodes; 200000 characters each for the rules and the goal; per expression, 1024 tokens and 32 levels of nesting;
+        <code>m</code> from 0 to 128; costs from 0 to 1000000000, with up to 6 decimal places; settings within the ranges shown.
+        A run that hits the timeout or Max States shows the best plan found so far, if any, and a lower bound on the best possible cost.
+      </div>
+    </div>
+
+    <div class="card">
+      <div id="outputRoot">
+        <p class="hint">Load a preset or enter rules, then press <strong>Solve</strong>.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+/* =========================================================================
+   1. HARD SAFETY LIMITS (prevent stack overflow, infinite loops, and OOM)
+   ========================================================================= */
+const HARD_MAX_VARS = 128;        // 4 x Uint32 packed bitset
+const HARD_MAX_STEPS = 30;        // fits in 6-bit depth key
+const HARD_MAX_STATES = 250000;   // search tables then take about 26 MB (tested)
+const HARD_MAX_AST_DEPTH = 32;    // true syntactic nesting levels
+const HARD_MAX_TOKENS = 1024;
+const MAX_INPUT_CHARS = 200000;   // rules text and goal text, each
+const MAX_COST = 1e9;             // keeps every total far below INF
+const MIN_TIMEOUT_MS = 50;
+const MAX_TIMEOUT_MS = 10000;
+const MIN_STATES = 1000;
+const TIME_SLICE_MS = 16;         // hand control back to the page about this often (one rule tried can take longer)
+const EPS = 1e-12;
+const INF = 1e300;
+
+/* =========================================================================
+   2. SAFE RECURSIVE-DESCENT BOOLEAN PARSER (text is only ever read as data, never run)
+   ========================================================================= */
+function tokenize(src) {
+  const tokens = [];
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const c = src.charCodeAt(i);
+    if (c <= 32) { i++; continue; }
+    if (tokens.length >= HARD_MAX_TOKENS) {
+      throw new Error("Expression exceeds max token limit (" + HARD_MAX_TOKENS + ")");
+    }
+    const ch = src[i];
+    if (ch === "(" || ch === ")" || ch === "," || ch === "!" || ch === "~" || ch === "^") {
+      tokens.push({ t: ch, v: ch });
+      i++;
+      continue;
+    }
+    if (ch === "&") {
+      if (i + 1 < n && src[i + 1] === "&") i += 2; else i++;
+      tokens.push({ t: "AND", v: "&" });
+      continue;
+    }
+    if (ch === "|") {
+      if (i + 1 < n && src[i + 1] === "|") i += 2; else i++;
+      tokens.push({ t: "OR", v: "|" });
+      continue;
+    }
+    if (c >= 48 && c <= 57) {
+      let j = i + 1;
+      while (j < n && src.charCodeAt(j) >= 48 && src.charCodeAt(j) <= 57) j++;
+      tokens.push({ t: "INT", v: parseInt(src.slice(i, j), 10) });
+      i = j;
+      continue;
+    }
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || ch === "_") {
+      let j = i + 1;
+      while (j < n) {
+        const d = src.charCodeAt(j);
+        if ((d >= 65 && d <= 90) || (d >= 97 && d <= 122) || (d >= 48 && d <= 57) || src[j] === "_") j++;
+        else break;
+      }
+      const raw = src.slice(i, j);
+      const up = raw.toUpperCase();
+      if (up === "AND" || up === "OR" || up === "XOR" || up === "NOT" ||
+          up === "TRUE" || up === "FALSE" ||
+          up === "ATLEAST" || up === "ATMOST" || up === "EXACT") {
+        tokens.push({ t: up, v: raw });
+      } else {
+        tokens.push({ t: "IDENT", v: raw });
+      }
+      i = j;
+      continue;
+    }
+    throw new Error("Unexpected character '" + ch + "' in expression: " + src);
+  }
+  tokens.push({ t: "EOF", v: "" });
+  return tokens;
+}
+
+function parseExpression(src, validVarsSet) {
+  const trimmed = src.trim();
+  if (trimmed === "") return { op: "CONST", val: 1 };
+  const tokens = tokenize(trimmed);
+  let pos = 0;
+
+  function peek(offset) { return tokens[Math.min(pos + (offset || 0), tokens.length - 1)]; }
+  function consume(expected) {
+    const tok = tokens[pos];
+    if (expected && tok.t !== expected) {
+      throw new Error("Expected '" + expected + "', got '" + (tok.v || tok.t) + "' in: " + src);
+    }
+    pos++;
+    return tok;
+  }
+
+  function checkNesting(depth) {
+    if (depth >= HARD_MAX_AST_DEPTH) {
+      throw new Error("Expression nesting exceeds max depth (" + HARD_MAX_AST_DEPTH + ")");
+    }
+  }
+
+  // Linear precedence chain preserves `depth`; only true nesting increments `depth + 1`.
+  function parseOr(depth) {
+    const items = [parseXor(depth)];
+    while (peek().t === "OR") {
+      consume("OR");
+      items.push(parseXor(depth));
+    }
+    return items.length === 1 ? items[0] : { op: "OR", args: items };
+  }
+
+  function parseXor(depth) {
+    const items = [parseAnd(depth)];
+    while (peek().t === "XOR" || peek().t === "^") {
+      consume();
+      items.push(parseAnd(depth));
+    }
+    return items.length === 1 ? items[0] : { op: "XOR", args: items };
+  }
+
+  function parseAnd(depth) {
+    const items = [parseNot(depth)];
+    while (peek().t === "AND") {
+      consume("AND");
+      items.push(parseNot(depth));
+    }
+    return items.length === 1 ? items[0] : { op: "AND", args: items };
+  }
+
+  function parseNot(depth) {
+    if (peek().t === "!" || peek().t === "~" || peek().t === "NOT") {
+      checkNesting(depth);
+      consume();
+      return { op: "NOT", arg: parseNot(depth + 1) };
+    }
+    return parsePrimary(depth);
+  }
+
+  function parseArgList(depth) {
+    const args = [];
+    if (peek().t !== ")") {
+      args.push(parseOr(depth));
+      while (peek().t === ",") {
+        consume(",");
+        args.push(parseOr(depth));
+      }
+    }
+    consume(")");
+    return args;
+  }
+
+  function parsePrimary(depth) {
+    const tok = peek();
+    if (tok.t === "(") {
+      checkNesting(depth);
+      consume("(");
+      const inner = parseOr(depth + 1);
+      consume(")");
+      return inner;
+    }
+    if (tok.t === "TRUE") { consume(); return { op: "CONST", val: 1 }; }
+    if (tok.t === "FALSE") { consume(); return { op: "CONST", val: 0 }; }
+    if (tok.t === "INT") {
+      consume();
+      if (tok.v === 0 || tok.v === 1) return { op: "CONST", val: tok.v };
+      throw new Error("Standalone integer must be 0 or 1, got " + tok.v + " in: " + src);
+    }
+    if ((tok.t === "AND" || tok.t === "OR" || tok.t === "XOR") && peek(1).t === "(") {
+      checkNesting(depth);
+      const fn = consume().t;
+      consume("(");
+      const args = parseArgList(depth + 1);
+      if (args.length === 0) throw new Error(fn + "() requires at least 1 argument");
+      return args.length === 1 && fn !== "XOR" ? args[0] : { op: fn, args: args };
+    }
+    if (tok.t === "ATLEAST" || tok.t === "ATMOST" || tok.t === "EXACT") {
+      checkNesting(depth);
+      const fn = consume().t;
+      consume("(");
+      const mTok = consume("INT");
+      const m = mTok.v;
+      if (m > HARD_MAX_VARS) {
+        throw new Error(fn + "() threshold must be a whole number from 0 to " + HARD_MAX_VARS + " in: " + src);
+      }
+      const args = [];
+      if (peek().t === ",") {
+        consume(",");
+        if (peek().t !== ")") {
+          args.push(parseOr(depth + 1));
+          while (peek().t === ",") {
+            consume(",");
+            args.push(parseOr(depth + 1));
+          }
+        }
+      }
+      consume(")");
+      if (args.length > HARD_MAX_VARS) {
+        throw new Error(fn + "() exceeds max arity (" + HARD_MAX_VARS + ")");
+      }
+      return { op: fn, m: m, args: args };
+    }
+    if (tok.t === "IDENT") {
+      consume();
+      if (!validVarsSet.has(tok.v)) {
+        throw new Error("Unknown node '" + tok.v + "' in expression: " + src);
+      }
+      return { op: "VAR", name: tok.v };
+    }
+    throw new Error("Unexpected token '" + (tok.v || tok.t) + "' in expression: " + src);
+  }
+
+  const ast = parseOr(0);
+  if (peek().t !== "EOF") {
+    throw new Error("Unexpected trailing token '" + peek().v + "' in expression: " + src);
+  }
+  return ast;
+}
+
+function collectVars(ast, outSet) {
+  if (ast.op === "VAR") { outSet.add(ast.name); return; }
+  if (ast.op === "NOT") { collectVars(ast.arg, outSet); return; }
+  if (ast.args) {
+    for (let i = 0; i < ast.args.length; i++) collectVars(ast.args[i], outSet);
+  }
+}
+
+/* =========================================================================
+   3. MODEL PARSING (semicolon-separated format; collision-free with | / ||)
+   ========================================================================= */
+function parseModel(rulesText, goalText) {
+  if (rulesText.length > MAX_INPUT_CHARS || goalText.length > MAX_INPUT_CHARS) {
+    throw new Error("The rules and the goal are limited to " + MAX_INPUT_CHARS + " characters each.");
+  }
+  const lines = rulesText.split(/\r?\n/);
+  const rawNodes = [];
+  const nameSet = new Set();
+
+  for (let ln = 0; ln < lines.length; ln++) {
+    const clean = lines[ln].replace(/#.*$/, "").trim();
+    if (!clean) continue;
+    const parts = clean.split(";").map(function (s) { return s.trim(); });
+    if (parts.length < 2 || parts.length > 6) {
+      throw new Error("Line " + (ln + 1) + ": expected 2 to 6 semicolon-separated fields.");
+    }
+    const name = parts[0];
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      throw new Error("Line " + (ln + 1) + ": invalid node name '" + name + "'.");
+    }
+    const up = name.toUpperCase();
+    if (up === "AND" || up === "OR" || up === "XOR" || up === "NOT" ||
+        up === "TRUE" || up === "FALSE" || up === "ATLEAST" || up === "ATMOST" || up === "EXACT") {
+      throw new Error("Line " + (ln + 1) + ": '" + name + "' is a reserved keyword.");
+    }
+    if (nameSet.has(name)) {
+      throw new Error("Line " + (ln + 1) + ": duplicate node '" + name + "'.");
+    }
+    nameSet.add(name);
+    if (rawNodes.length >= HARD_MAX_VARS) {
+      throw new Error("Exceeded maximum node limit (" + HARD_MAX_VARS + ").");
+    }
+
+    const initStr = parts[1].toLowerCase();
+    let initVal;
+    if (initStr === "0" || initStr === "false") initVal = 0;
+    else if (initStr === "1" || initStr === "true") initVal = 1;
+    else throw new Error("Line " + (ln + 1) + ": initial value must be 0/1 or false/true.");
+
+    function parseCost(str, label) {
+      if (!str || str === "-") return null;
+      const v = /^\d{1,10}(\.\d{1,6})?$/.test(str) ? Number(str) : NaN;
+      if (!(v <= MAX_COST)) {
+        throw new Error("Line " + (ln + 1) + ": " + label + " must be '-' or a number from 0 to " + MAX_COST +
+          " with at most 6 decimal places.");
+      }
+      return v;
+    }
+
+    const costPos = parseCost(parts[2] || "", "COST_0to1");
+    const depPosStr = parts[3] || "TRUE";
+    const costNeg = parseCost(parts[4] || "", "COST_1to0");
+    const depNegStr = parts[5] || "TRUE";
+
+    rawNodes.push({
+      name: name,
+      init: initVal,
+      costPos: costPos,
+      depPosStr: depPosStr,
+      costNeg: costNeg,
+      depNegStr: depNegStr,
+      depPosAst: null,
+      depNegAst: null
+    });
+  }
+
+  if (rawNodes.length === 0) throw new Error("No nodes defined.");
+
+  for (let i = 0; i < rawNodes.length; i++) {
+    const nd = rawNodes[i];
+    if (nd.costPos !== null) nd.depPosAst = parseExpression(nd.depPosStr, nameSet);
+    if (nd.costNeg !== null) nd.depNegAst = parseExpression(nd.depNegStr, nameSet);
+  }
+  const goalAst = parseExpression(goalText, nameSet);
+  return { nodes: rawNodes, goalAst: goalAst };
+}
+
+/* =========================================================================
+   4. FLAT POST-ORDER BYTECODE COMPILER + EXACT BACKWARD CONE PRUNING
+   ========================================================================= */
+const OP_CONST = 0;
+const OP_VAR = 1;
+const OP_NOT = 2;
+const OP_AND = 3;
+const OP_OR = 4;
+const OP_XOR = 5;
+const OP_ATLEAST = 6;
+const OP_ATMOST = 7;
+const OP_EXACT = 8;
+
+function compileModel(model) {
+  const nodeByName = new Map();
+  for (let i = 0; i < model.nodes.length; i++) nodeByName.set(model.nodes[i].name, model.nodes[i]);
+
+  const relevant = new Set();
+  const queue = [];
+  collectVars(model.goalAst, relevant);
+  relevant.forEach(function (nm) { queue.push(nm); });
+
+  let qHead = 0;
+  while (qHead < queue.length) {
+    const nd = nodeByName.get(queue[qHead++]);
+    const deps = new Set();
+    if (nd.depPosAst) collectVars(nd.depPosAst, deps);
+    if (nd.depNegAst) collectVars(nd.depNegAst, deps);
+    deps.forEach(function (d) {
+      if (!relevant.has(d)) {
+        relevant.add(d);
+        queue.push(d);
+      }
+    });
+  }
+
+  const activeNames = [];
+  const nameToIdx = new Map();
+  const initWords = new Uint32Array(4);
+
+  for (let i = 0; i < model.nodes.length; i++) {
+    const nd = model.nodes[i];
+    if (!relevant.has(nd.name)) continue;
+    const idx = activeNames.length;
+    activeNames.push(nd.name);
+    nameToIdx.set(nd.name, idx);
+    if (nd.init === 1) {
+      initWords[idx >>> 5] = (initWords[idx >>> 5] | (1 << (idx & 31))) >>> 0;
+    }
+  }
+
+  const opList = [];
+  const a1List = [];
+  const a2List = [];
+  const mList = [];
+  const childPool = [];
+
+  function emitAst(ast) {
+    if (ast.op === "CONST") {
+      const id = opList.length;
+      opList.push(OP_CONST); a1List.push(ast.val); a2List.push(0); mList.push(0);
+      return id;
+    }
+    if (ast.op === "VAR") {
+      const id = opList.length;
+      opList.push(OP_VAR); a1List.push(nameToIdx.get(ast.name)); a2List.push(0); mList.push(0);
+      return id;
+    }
+    if (ast.op === "NOT") {
+      const c = emitAst(ast.arg);
+      const id = opList.length;
+      opList.push(OP_NOT); a1List.push(c); a2List.push(0); mList.push(0);
+      return id;
+    }
+    const childIds = new Array(ast.args.length);
+    for (let i = 0; i < ast.args.length; i++) childIds[i] = emitAst(ast.args[i]);
+    const start = childPool.length;
+    for (let i = 0; i < childIds.length; i++) childPool.push(childIds[i]);
+    const id = opList.length;
+    let code = OP_AND;
+    if (ast.op === "OR") code = OP_OR;
+    else if (ast.op === "XOR") code = OP_XOR;
+    else if (ast.op === "ATLEAST") code = OP_ATLEAST;
+    else if (ast.op === "ATMOST") code = OP_ATMOST;
+    else if (ast.op === "EXACT") code = OP_EXACT;
+    opList.push(code);
+    a1List.push(start);
+    a2List.push(childIds.length);
+    mList.push(ast.m || 0);
+    return id;
+  }
+
+  function compileExpr(ast) {
+    const startNode = opList.length;
+    const rootNode = emitAst(ast);
+    return { start: startNode, root: rootNode };
+  }
+
+  const rules = [];
+  const depLists = new Array(activeNames.length);
+  for (let i = 0; i < activeNames.length; i++) depLists[i] = [];
+
+  for (let i = 0; i < activeNames.length; i++) {
+    const nd = nodeByName.get(activeNames[i]);
+    if (nd.costPos !== null) {
+      const expr = compileExpr(nd.depPosAst);
+      const ruleIdx = rules.length;
+      rules.push({ varIdx: i, dir: 1, cost: nd.costPos, start: expr.start, root: expr.root });
+      const vars = new Set();
+      collectVars(nd.depPosAst, vars);
+      vars.forEach(function (vName) { depLists[nameToIdx.get(vName)].push(ruleIdx); });
+    }
+    if (nd.costNeg !== null) {
+      const expr = compileExpr(nd.depNegAst);
+      const ruleIdx = rules.length;
+      rules.push({ varIdx: i, dir: 0, cost: nd.costNeg, start: expr.start, root: expr.root });
+      const vars = new Set();
+      collectVars(nd.depNegAst, vars);
+      vars.forEach(function (vName) { depLists[nameToIdx.get(vName)].push(ruleIdx); });
+    }
+  }
+
+  const goalExpr = compileExpr(model.goalAst);
+
+  return {
+    totalOrigNodes: model.nodes.length,
+    numVars: activeNames.length,
+    names: activeNames,
+    initWords: initWords,
+    rules: rules,
+    dependents: depLists.map(function (arr) { return Int32Array.from(arr); }),
+    goalExpr: goalExpr,
+    op: Uint8Array.from(opList),
+    a1: Int32Array.from(a1List),
+    a2: Int32Array.from(a2List),
+    m: Int32Array.from(mList),
+    children: Int32Array.from(childPool)
+  };
+}
+
+/* =========================================================================
+   5. FAST ZERO-ALLOCATION EVALUATORS & ADMISSIBLE H_MAX ENGINE
+   ========================================================================= */
+function createEvaluator(C) {
+  const numOps = C.op.length;
+  const boolScratch = new Uint8Array(numOps);
+  const exprD0 = new Float64Array(numOps);
+  const exprD1 = new Float64Array(numOps);
+  const varD0 = new Float64Array(C.numVars);
+  const varD1 = new Float64Array(C.numVars);
+  const oppDir = new Uint8Array(C.numVars);
+  const finalized = new Uint8Array(C.numVars);
+  const sortBuf = new Float64Array(HARD_MAX_VARS);
+
+  function getBit(w0, w1, w2, w3, v) {
+    const word = v >>> 5;
+    const bit = v & 31;
+    if (word === 0) return (w0 >>> bit) & 1;
+    if (word === 1) return (w1 >>> bit) & 1;
+    if (word === 2) return (w2 >>> bit) & 1;
+    return (w3 >>> bit) & 1;
+  }
+
+  function evalConcrete(start, root, w0, w1, w2, w3) {
+    const op = C.op, a1 = C.a1, a2 = C.a2, mArr = C.m, ch = C.children;
+    for (let i = start; i <= root; i++) {
+      const code = op[i];
+      if (code === OP_CONST) {
+        boolScratch[i] = a1[i];
+      } else if (code === OP_VAR) {
+        boolScratch[i] = getBit(w0, w1, w2, w3, a1[i]);
+      } else if (code === OP_NOT) {
+        boolScratch[i] = boolScratch[a1[i]] ^ 1;
+      } else {
+        const s = a1[i], len = a2[i];
+        if (code === OP_AND) {
+          let r = 1;
+          for (let j = 0; j < len; j++) { if (!boolScratch[ch[s + j]]) { r = 0; break; } }
+          boolScratch[i] = r;
+        } else if (code === OP_OR) {
+          let r = 0;
+          for (let j = 0; j < len; j++) { if (boolScratch[ch[s + j]]) { r = 1; break; } }
+          boolScratch[i] = r;
+        } else if (code === OP_XOR) {
+          let r = 0;
+          for (let j = 0; j < len; j++) r ^= boolScratch[ch[s + j]];
+          boolScratch[i] = r;
+        } else {
+          let cnt = 0;
+          for (let j = 0; j < len; j++) cnt += boolScratch[ch[s + j]];
+          const thr = mArr[i];
+          if (code === OP_ATLEAST) boolScratch[i] = cnt >= thr ? 1 : 0;
+          else if (code === OP_ATMOST) boolScratch[i] = cnt <= thr ? 1 : 0;
+          else boolScratch[i] = cnt === thr ? 1 : 0;
+        }
+      }
+    }
+    return boolScratch[root];
+  }
+
+  function kthSmallest(len, k1Based) {
+    if (k1Based <= 0) return 0;
+    if (k1Based > len) return INF;
+    for (let gap = len >>> 1; gap > 0; gap >>>= 1) {
+      for (let i = gap; i < len; i++) {
+        const tmp = sortBuf[i];
+        let j = i;
+        while (j >= gap && sortBuf[j - gap] > tmp) {
+          sortBuf[j] = sortBuf[j - gap];
+          j -= gap;
+        }
+        sortBuf[j] = tmp;
+      }
+    }
+    return sortBuf[k1Based - 1];
+  }
+
+  // For every instruction, the relaxed cost to make it true (exprD1) and false (exprD0), with the
+  // switches' costs in varD1 / varD0. Each rule takes the largest needed cost, never a sum, so it
+  // never overestimates: it is a lower bound on the real cost (see TUTORIAL.md, section 6).
+  function evalRelaxed(start, root) {
+    const op = C.op, a1 = C.a1, a2 = C.a2, mArr = C.m, ch = C.children;
+    for (let i = start; i <= root; i++) {
+      const code = op[i];
+      if (code === OP_CONST) {
+        if (a1[i] === 1) { exprD1[i] = 0; exprD0[i] = INF; }
+        else { exprD1[i] = INF; exprD0[i] = 0; }
+      } else if (code === OP_VAR) {
+        const v = a1[i];
+        exprD0[i] = varD0[v];
+        exprD1[i] = varD1[v];
+      } else if (code === OP_NOT) {
+        const c = a1[i];
+        exprD1[i] = exprD0[c];
+        exprD0[i] = exprD1[c];
+      } else {
+        const s = a1[i], len = a2[i];
+        if (code === OP_AND) {
+          let mx1 = 0, mn0 = INF;
+          for (let j = 0; j < len; j++) {
+            const cid = ch[s + j];
+            if (exprD1[cid] > mx1) mx1 = exprD1[cid];
+            if (exprD0[cid] < mn0) mn0 = exprD0[cid];
+          }
+          exprD1[i] = mx1;
+          exprD0[i] = mn0;
+        } else if (code === OP_OR) {
+          let mn1 = INF, mx0 = 0;
+          for (let j = 0; j < len; j++) {
+            const cid = ch[s + j];
+            if (exprD1[cid] < mn1) mn1 = exprD1[cid];
+            if (exprD0[cid] > mx0) mx0 = exprD0[cid];
+          }
+          exprD1[i] = mn1;
+          exprD0[i] = mx0;
+        } else if (code === OP_XOR) {
+          // Give each input its cheaper value. If that gives the wanted parity, the cost is the
+          // largest of those; otherwise at least one input must take its dearer value.
+          if (len === 0) {
+            exprD1[i] = INF; exprD0[i] = 0;
+          } else {
+            let baseMax = 0, minHigh = INF, parity = 0;
+            for (let j = 0; j < len; j++) {
+              const cid = ch[s + j];
+              const v0 = exprD0[cid], v1 = exprD1[cid];
+              let cheap, high;
+              if (v1 < v0) { cheap = v1; high = v0; parity ^= 1; }
+              else { cheap = v0; high = v1; }
+              if (cheap > baseMax) baseMax = cheap;
+              if (high < minHigh) minHigh = high;
+            }
+            const altMax = baseMax > minHigh ? baseMax : minHigh;
+            if (parity === 1) { exprD1[i] = baseMax; exprD0[i] = altMax; }
+            else { exprD0[i] = baseMax; exprD1[i] = altMax; }
+          }
+        } else {
+          const thr = mArr[i];
+          if (code === OP_ATLEAST) {
+            // True: the m cheapest inputs made true. False: at least k-m+1 inputs false.
+            for (let j = 0; j < len; j++) sortBuf[j] = exprD1[ch[s + j]];
+            exprD1[i] = kthSmallest(len, thr);
+            for (let j = 0; j < len; j++) sortBuf[j] = exprD0[ch[s + j]];
+            exprD0[i] = kthSmallest(len, len - thr + 1);
+          } else if (code === OP_ATMOST) {
+            // True: at least k-m inputs false. False: at least m+1 inputs true.
+            for (let j = 0; j < len; j++) sortBuf[j] = exprD0[ch[s + j]];
+            exprD1[i] = kthSmallest(len, len - thr);
+            for (let j = 0; j < len; j++) sortBuf[j] = exprD1[ch[s + j]];
+            exprD0[i] = kthSmallest(len, thr + 1);
+          } else {
+            // EXACT. True: m inputs true and k-m false, so the larger of those two costs.
+            // False: m+1 inputs true, or k-m+1 false, whichever is cheaper.
+            if (thr < 0 || thr > len) {
+              exprD1[i] = INF; exprD0[i] = 0;
+            } else {
+              for (let j = 0; j < len; j++) sortBuf[j] = exprD1[ch[s + j]];
+              const needMTrue = kthSmallest(len, thr);
+              const needMPlus1True = kthSmallest(len, thr + 1);
+              for (let j = 0; j < len; j++) sortBuf[j] = exprD0[ch[s + j]];
+              const needKMinusMFalse = kthSmallest(len, len - thr);
+              const needKMinusMPlus1False = kthSmallest(len, len - thr + 1);
+              exprD1[i] = needMTrue > needKMinusMFalse ? needMTrue : needKMinusMFalse;
+              exprD0[i] = needMPlus1True < needKMinusMPlus1False ? needMPlus1True : needKMinusMPlus1False;
+            }
+          }
+        }
+      }
+    }
+    return exprD1[root];
+  }
+
+  function computeHMax(w0, w1, w2, w3, unitCost) {
+    const N = C.numVars;
+    const rules = C.rules;
+    const deps = C.dependents;
+
+    for (let v = 0; v < N; v++) {
+      const b = getBit(w0, w1, w2, w3, v);
+      if (b === 1) {
+        varD1[v] = 0; varD0[v] = INF; oppDir[v] = 0;
+      } else {
+        varD0[v] = 0; varD1[v] = INF; oppDir[v] = 1;
+      }
+      finalized[v] = 0;
+    }
+
+    for (let r = 0; r < rules.length; r++) {
+      const rule = rules[r];
+      const v = rule.varIdx;
+      if (rule.dir !== oppDir[v]) continue;
+      const req = evalRelaxed(rule.start, rule.root);
+      if (req < INF) {
+        const cand = req + (unitCost ? 1 : rule.cost);
+        if (rule.dir === 1) { if (cand < varD1[v]) varD1[v] = cand; }
+        else { if (cand < varD0[v]) varD0[v] = cand; }
+      }
+    }
+
+    for (let iter = 0; iter < N; iter++) {
+      let bestV = -1;
+      let bestD = INF;
+      for (let v = 0; v < N; v++) {
+        if (finalized[v]) continue;
+        const d = oppDir[v] === 1 ? varD1[v] : varD0[v];
+        if (d < bestD) { bestD = d; bestV = v; }
+      }
+      if (bestV === -1) break;
+      finalized[bestV] = 1;
+
+      const dList = deps[bestV];
+      for (let j = 0; j < dList.length; j++) {
+        const rule = rules[dList[j]];
+        const u = rule.varIdx;
+        if (rule.dir !== oppDir[u] || finalized[u]) continue;
+        const req = evalRelaxed(rule.start, rule.root);
+        if (req < INF) {
+          const cand = req + (unitCost ? 1 : rule.cost);
+          if (rule.dir === 1) { if (cand < varD1[u]) varD1[u] = cand; }
+          else { if (cand < varD0[u]) varD0[u] = cand; }
+        }
+      }
+    }
+
+    return evalRelaxed(C.goalExpr.start, C.goalExpr.root);
+  }
+
+  return {
+    getBit: getBit,
+    evalConcrete: evalConcrete,
+    computeHMax: computeHMax
+  };
+}
+
+/* =========================================================================
+   6. BOUNDED TYPED-ARRAY DEPTH-CAPPED A* SOLVER (cooperative time-slicing)
+   ========================================================================= */
+function nextPow2(x) {
+  let p = 1;
+  while (p < x) p <<= 1;
+  return p;
+}
+
+function hashState(w0, w1, w2, w3) {
+  let h = 2166136261 >>> 0;
+  h = Math.imul(h ^ w0, 16777619) >>> 0;
+  h = Math.imul(h ^ w1, 16777619) >>> 0;
+  h = Math.imul(h ^ w2, 16777619) >>> 0;
+  h = Math.imul(h ^ w3, 16777619) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+function hashU32(x) {
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b) >>> 0;
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35) >>> 0;
+  return (x ^ (x >>> 16)) >>> 0;
+}
+
+function startSolver(compiled, rawModel, opts, onProgress, onDone) {
+  const maxSteps = opts.maxSteps;
+  const timeoutMs = opts.timeoutMs;
+  const maxStates = Math.max(1, opts.maxStates);
+  const maxNodes = Math.max(1, Math.min(Math.floor(maxStates * 1.25), 300000));
+  const maxHeap = Math.max(2, maxNodes * 2);
+  const t0 = performance.now();
+
+  const ev = createEvaluator(compiled);
+  const wInit0 = compiled.initWords[0], wInit1 = compiled.initWords[1];
+  const wInit2 = compiled.initWords[2], wInit3 = compiled.initWords[3];
+
+  if (ev.evalConcrete(compiled.goalExpr.start, compiled.goalExpr.root, wInit0, wInit1, wInit2, wInit3) === 1) {
+    onDone({
+      status: "OPTIMAL",
+      cost: 0,
+      lowerBound: 0,
+      steps: [],
+      expanded: 0,
+      uniqueStates: 1,
+      elapsedMs: performance.now() - t0,
+      activeVars: compiled.numVars,
+      origVars: compiled.totalOrigNodes
+    });
+    return { cancel: function () {} };
+  }
+
+  const initHSteps = ev.computeHMax(wInit0, wInit1, wInit2, wInit3, true);
+  if (initHSteps > maxSteps) {
+    onDone({
+      status: "INFEASIBLE",
+      reason: initHSteps >= INF
+        ? "Goal is unreachable even under delete-relaxed dependencies."
+        : "At least " + initHSteps + " steps are needed (a proven lower bound), but Max Steps is " + maxSteps + ".",
+      cost: null,
+      lowerBound: INF,
+      steps: [],
+      expanded: 0,
+      uniqueStates: 1,
+      elapsedMs: performance.now() - t0,
+      activeVars: compiled.numVars,
+      origVars: compiled.totalOrigNodes
+    });
+    return { cancel: function () {} };
+  }
+  const initHCost = ev.computeHMax(wInit0, wInit1, wInit2, wInit3, false);
+
+  // Table 1: Unique bitmask states
+  const stHashCap = nextPow2(Math.max(4, maxStates * 2));
+  const stHashMask = stHashCap - 1;
+  const stHash = new Int32Array(stHashCap);
+  stHash.fill(-1);
+  const stW0 = new Uint32Array(maxStates);
+  const stW1 = new Uint32Array(maxStates);
+  const stW2 = new Uint32Array(maxStates);
+  const stW3 = new Uint32Array(maxStates);
+  const stHSteps = new Uint8Array(maxStates);
+  const stHCost = new Float64Array(maxStates);
+  const stSettledMinDepth = new Uint8Array(maxStates);
+  let stCount = 0;
+
+  function getOrAddState(w0, w1, w2, w3) {
+    let slot = hashState(w0, w1, w2, w3) & stHashMask;
+    while (true) {
+      const id = stHash[slot];
+      if (id === -1) {
+        if (stCount >= maxStates) return -1;
+        const nid = stCount++;
+        stHash[slot] = nid;
+        stW0[nid] = w0; stW1[nid] = w1; stW2[nid] = w2; stW3[nid] = w3;
+        const hs = ev.computeHMax(w0, w1, w2, w3, true);
+        stHSteps[nid] = hs >= 255 ? 255 : hs;
+        stHCost[nid] = -1;
+        stSettledMinDepth[nid] = 255;
+        return nid;
+      }
+      if (stW0[id] === w0 && stW1[id] === w1 && stW2[id] === w2 && stW3[id] === w3) {
+        return id;
+      }
+      slot = (slot + 1) & stHashMask;
+    }
+  }
+
+  // Table 2: Search nodes keyed by (stateId << 6) | depth
+  const ndHashCap = nextPow2(Math.max(4, maxNodes * 2));
+  const ndHashMask = ndHashCap - 1;
+  const ndHash = new Int32Array(ndHashCap);
+  ndHash.fill(-1);
+  const ndKey = new Uint32Array(maxNodes);
+  const ndG = new Float64Array(maxNodes);
+  const ndParent = new Int32Array(maxNodes);
+  const ndVar = new Uint8Array(maxNodes);
+  const ndDir = new Uint8Array(maxNodes);
+  const ndClosed = new Uint8Array(maxNodes);
+  let ndCount = 0;
+
+  function getOrAddNode(stateId, depth) {
+    const key = ((stateId << 6) | depth) >>> 0;
+    let slot = hashU32(key) & ndHashMask;
+    while (true) {
+      const id = ndHash[slot];
+      if (id === -1) {
+        if (ndCount >= maxNodes) return -1;
+        const nid = ndCount++;
+        ndHash[slot] = nid;
+        ndKey[nid] = key;
+        ndG[nid] = INF;
+        ndParent[nid] = -1;
+        ndVar[nid] = 0;
+        ndDir[nid] = 0;
+        ndClosed[nid] = 0;
+        return nid;
+      }
+      if (ndKey[id] === key) return id;
+      slot = (slot + 1) & ndHashMask;
+    }
+  }
+
+  // Binary min-heap ordered by (f, depth)
+  const heapNode = new Int32Array(maxHeap);
+  const heapF = new Float64Array(maxHeap);
+  const heapD = new Uint8Array(maxHeap);
+  let heapSize = 0;
+
+  function heapLess(i, j) {
+    const fi = heapF[i], fj = heapF[j];
+    if (fi < fj - EPS) return true;
+    if (fj < fi - EPS) return false;
+    return heapD[i] < heapD[j];
+  }
+
+  function heapPush(nodeId, fVal, depth) {
+    if (heapSize >= maxHeap) return false;
+    let i = heapSize++;
+    heapNode[i] = nodeId;
+    heapF[i] = fVal;
+    heapD[i] = depth;
+    while (i > 0) {
+      const p = (i - 1) >>> 1;
+      if (!heapLess(i, p)) break;
+      const tn = heapNode[p], tf = heapF[p], td = heapD[p];
+      heapNode[p] = heapNode[i]; heapF[p] = heapF[i]; heapD[p] = heapD[i];
+      heapNode[i] = tn; heapF[i] = tf; heapD[i] = td;
+      i = p;
+    }
+    return true;
+  }
+
+  function heapPop() {
+    const topNode = heapNode[0];
+    const topF = heapF[0];
+    const topD = heapD[0];
+    heapSize--;
+    if (heapSize > 0) {
+      heapNode[0] = heapNode[heapSize];
+      heapF[0] = heapF[heapSize];
+      heapD[0] = heapD[heapSize];
+      let i = 0;
+      while (true) {
+        const l = (i << 1) + 1;
+        const r = l + 1;
+        let sm = i;
+        if (l < heapSize && heapLess(l, sm)) sm = l;
+        if (r < heapSize && heapLess(r, sm)) sm = r;
+        if (sm === i) break;
+        const tn = heapNode[sm], tf = heapF[sm], td = heapD[sm];
+        heapNode[sm] = heapNode[i]; heapF[sm] = heapF[i]; heapD[sm] = heapD[i];
+        heapNode[i] = tn; heapF[i] = tf; heapD[i] = td;
+        i = sm;
+      }
+    }
+    return { nodeId: topNode, f: topF, depth: topD };
+  }
+
+  let expanded = 0;
+  let bestGoalNode = -1;
+  let bestGoalG = INF;
+  let lastPoppedF = initHCost;
+  let cancelled = false;
+  let finished = false;
+  let timerId = null;
+  // The search node being expanded (-1 if none) and the next rule to try from it. They are kept
+  // between time slices, so one expansion can pause part-way: on a large model a single expansion
+  // can take seconds, because every new state needs two h_max computations.
+  let expNode = -1;
+  let expRule = 0;
+
+  function reconstructSteps(goalNodeId) {
+    const seq = [];
+    let cur = goalNodeId;
+    while (cur !== -1 && ndParent[cur] !== -1) {
+      const p = ndParent[cur];
+      seq.push({
+        varName: compiled.names[ndVar[cur]],
+        toVal: ndDir[cur],
+        fromVal: ndDir[cur] ^ 1,
+        stepCost: ndG[cur] - ndG[p],
+        cumCost: ndG[cur]
+      });
+      cur = p;
+    }
+    seq.reverse();
+    return seq;
+  }
+
+  // The lower bound reported when the search stops early, never above the best plan found:
+  // - during an expansion (or with nothing left on the heap), the node's untried rules may lead to
+  //   states as cheap as lastPoppedF;
+  // - between expansions, every unexplored path continues from a heap entry, and with a consistent
+  //   heuristic no heap entry is below lastPoppedF.
+  function finish(status, reason) {
+    if (finished) return;
+    finished = true;
+    if (timerId !== null) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
+    const hasSol = bestGoalNode !== -1;
+    const steps = hasSol ? reconstructSteps(bestGoalNode) : [];
+    let lb;
+    if (status === "OPTIMAL") lb = bestGoalG;
+    else if (status === "INFEASIBLE") lb = INF;
+    else if (expNode !== -1 || heapSize === 0) lb = Math.min(lastPoppedF, bestGoalG);
+    else lb = Math.min(Math.max(lastPoppedF, heapF[0]), bestGoalG);
+    onDone({
+      status: status,
+      reason: reason || "",
+      cost: hasSol ? bestGoalG : null,
+      lowerBound: lb,
+      steps: steps,
+      expanded: expanded,
+      uniqueStates: stCount,
+      elapsedMs: performance.now() - t0,
+      activeVars: compiled.numVars,
+      origVars: compiled.totalOrigNodes
+    });
+  }
+
+  // Insert the root. maxStates >= 1, maxNodes >= 1 and maxHeap >= 2, so it always fits.
+  const rootSt = getOrAddState(wInit0, wInit1, wInit2, wInit3);
+  stHSteps[rootSt] = initHSteps;
+  stHCost[rootSt] = initHCost;
+  const rootNd = getOrAddNode(rootSt, 0);
+  ndG[rootNd] = 0;
+  heapPush(rootNd, initHCost, 0);
+
+  function stepSlice() {
+    timerId = null;
+    if (finished) return;
+    if (cancelled) { finish("CANCELLED", "Stopped by user."); return; }
+    const sliceStart = performance.now();
+    const rules = compiled.rules;
+
+    while (expNode !== -1 || heapSize > 0) {
+      // Look at the clock before every unit of work (one pop, or one rule tried), so a time slice
+      // never runs much past TIME_SLICE_MS and the timeout is kept.
+      const now = performance.now();
+      if (now - t0 >= timeoutMs) {
+        finish(bestGoalNode !== -1 ? "SUBOPTIMAL_LIMIT" : "TIMEOUT",
+          "Reached wall-clock timeout (" + timeoutMs + " ms).");
+        return;
+      }
+      if (now - sliceStart >= TIME_SLICE_MS) {
+        onProgress(expanded, stCount, Math.round(now - t0), bestGoalNode !== -1 ? bestGoalG : null);
+        timerId = setTimeout(stepSlice, 0);
+        return;
+      }
+
+      if (expNode === -1) {
+        // Take the most promising node off the heap and decide whether to expand it.
+        const item = heapPop();
+        const curNd = item.nodeId;
+        if (ndClosed[curNd]) continue;
+
+        const key = ndKey[curNd];
+        const curSt = key >>> 6;
+        const depth = key & 63;
+        const curG = ndG[curNd];
+
+        // Skip stale heap entries: this node has since been reached more cheaply.
+        if (item.f > curG + stHCost[curSt] + EPS) continue;
+
+        // Skip if the same state was already expanded at this depth or less (and no more cost).
+        if (depth >= stSettledMinDepth[curSt]) {
+          ndClosed[curNd] = 1;
+          continue;
+        }
+
+        lastPoppedF = item.f;
+
+        // Nothing left on the heap can beat the best plan found: it is optimal.
+        if (bestGoalNode !== -1 && item.f >= bestGoalG - EPS) {
+          finish("OPTIMAL", "");
+          return;
+        }
+
+        ndClosed[curNd] = 1;
+        stSettledMinDepth[curSt] = depth;
+        expanded++;
+
+        if (ev.evalConcrete(compiled.goalExpr.start, compiled.goalExpr.root,
+            stW0[curSt], stW1[curSt], stW2[curSt], stW3[curSt]) === 1) {
+          if (curG < bestGoalG) {
+            bestGoalG = curG;
+            bestGoalNode = curNd;
+          }
+          finish("OPTIMAL", "");
+          return;
+        }
+
+        if (depth < maxSteps) {
+          expNode = curNd;
+          expRule = 0;
+        }
+        continue;
+      }
+
+      // Try one rule (one possible flip) from the node being expanded.
+      if (expRule >= rules.length) {
+        expNode = -1;
+        continue;
+      }
+      const rule = rules[expRule++];
+      const curSt = ndKey[expNode] >>> 6;
+      const nextDepth = (ndKey[expNode] & 63) + 1;
+      const w0 = stW0[curSt], w1 = stW1[curSt], w2 = stW2[curSt], w3 = stW3[curSt];
+      const v = rule.varIdx;
+      if (ev.getBit(w0, w1, w2, w3, v) === rule.dir) continue;
+      if (ev.evalConcrete(rule.start, rule.root, w0, w1, w2, w3) === 0) continue;
+
+      const nextG = ndG[expNode] + rule.cost;
+      if (nextG >= bestGoalG - EPS) continue;
+
+      let nw0 = w0, nw1 = w1, nw2 = w2, nw3 = w3;
+      const word = v >>> 5;
+      const mask = (1 << (v & 31)) >>> 0;
+      if (word === 0) nw0 = (w0 ^ mask) >>> 0;
+      else if (word === 1) nw1 = (w1 ^ mask) >>> 0;
+      else if (word === 2) nw2 = (w2 ^ mask) >>> 0;
+      else nw3 = (w3 ^ mask) >>> 0;
+
+      const nextSt = getOrAddState(nw0, nw1, nw2, nw3);
+      if (nextSt === -1) {
+        finish(bestGoalNode !== -1 ? "SUBOPTIMAL_LIMIT" : "LIMIT",
+          "Reached Max States cap (" + maxStates + ").");
+        return;
+      }
+
+      if (nextDepth >= stSettledMinDepth[nextSt]) continue;
+      if (nextDepth + stHSteps[nextSt] > maxSteps) continue;
+
+      let nextH = stHCost[nextSt];
+      if (nextH < 0) {
+        nextH = ev.computeHMax(nw0, nw1, nw2, nw3, false);
+        stHCost[nextSt] = nextH;
+      }
+      if (nextH >= INF) continue;
+
+      const nextF = nextG + nextH;
+      if (nextF >= bestGoalG - EPS) continue;
+
+      const nextNd = getOrAddNode(nextSt, nextDepth);
+      if (nextNd === -1) {
+        finish(bestGoalNode !== -1 ? "SUBOPTIMAL_LIMIT" : "LIMIT",
+          "Reached internal node cap (" + maxNodes + ").");
+        return;
+      }
+
+      if (nextG + EPS < ndG[nextNd]) {
+        ndG[nextNd] = nextG;
+        ndParent[nextNd] = expNode;
+        ndVar[nextNd] = v;
+        ndDir[nextNd] = rule.dir;
+
+        if (ev.evalConcrete(compiled.goalExpr.start, compiled.goalExpr.root, nw0, nw1, nw2, nw3) === 1) {
+          if (nextG < bestGoalG) {
+            bestGoalG = nextG;
+            bestGoalNode = nextNd;
+          }
+        }
+        if (!heapPush(nextNd, nextF, nextDepth)) {
+          finish(bestGoalNode !== -1 ? "SUBOPTIMAL_LIMIT" : "LIMIT",
+            "Reached heap cap (" + maxHeap + ").");
+          return;
+        }
+      }
+    }
+
+    if (bestGoalNode !== -1) finish("OPTIMAL", "");
+    else finish("INFEASIBLE", "Exhausted all reachable states within " + maxSteps + " steps.");
+  }
+
+  timerId = setTimeout(stepSlice, 0);
+  return {
+    cancel: function (silent) {
+      cancelled = true;
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      if (!silent && !finished) {
+        finish("CANCELLED", "Stopped by user.");
+      } else {
+        finished = true;
+      }
+    }
+  };
+}
+
+/* =========================================================================
+   7. INDEPENDENT PLAN VERIFIER (re-simulates directly on unpruned ASTs)
+   ========================================================================= */
+function evalRawAst(ast, stateMap) {
+  if (ast.op === "CONST") return ast.val === 1;
+  if (ast.op === "VAR") return stateMap.get(ast.name) === 1;
+  if (ast.op === "NOT") return !evalRawAst(ast.arg, stateMap);
+  if (ast.op === "AND") return ast.args.every(function (a) { return evalRawAst(a, stateMap); });
+  if (ast.op === "OR") return ast.args.some(function (a) { return evalRawAst(a, stateMap); });
+  if (ast.op === "XOR") {
+    let p = false;
+    for (let i = 0; i < ast.args.length; i++) if (evalRawAst(ast.args[i], stateMap)) p = !p;
+    return p;
+  }
+  let cnt = 0;
+  for (let i = 0; i < ast.args.length; i++) if (evalRawAst(ast.args[i], stateMap)) cnt++;
+  if (ast.op === "ATLEAST") return cnt >= ast.m;
+  if (ast.op === "ATMOST") return cnt <= ast.m;
+  if (ast.op === "EXACT") return cnt === ast.m;
+  throw new Error("Unknown AST op: " + ast.op);
+}
+
+function verifyPlan(rawModel, steps, reportedCost, maxSteps) {
+  if (steps.length > maxSteps) return { ok: false, msg: "Step count exceeds maxSteps." };
+  const state = new Map();
+  const byName = new Map();
+  for (let i = 0; i < rawModel.nodes.length; i++) {
+    const nd = rawModel.nodes[i];
+    state.set(nd.name, nd.init);
+    byName.set(nd.name, nd);
+  }
+  let total = 0;
+  for (let i = 0; i < steps.length; i++) {
+    const st = steps[i];
+    const nd = byName.get(st.varName);
+    if (!nd) return { ok: false, msg: "Step " + (i + 1) + ": unknown node " + st.varName };
+    const cur = state.get(st.varName);
+    if (cur !== st.fromVal || st.toVal !== (cur ^ 1)) {
+      return { ok: false, msg: "Step " + (i + 1) + ": invalid bit flip on " + st.varName };
+    }
+    const cost = st.toVal === 1 ? nd.costPos : nd.costNeg;
+    const dep = st.toVal === 1 ? nd.depPosAst : nd.depNegAst;
+    if (cost === null) return { ok: false, msg: "Step " + (i + 1) + ": forbidden flip on " + st.varName };
+    if (!evalRawAst(dep, state)) {
+      return { ok: false, msg: "Step " + (i + 1) + ": dependency not satisfied for " + st.varName };
+    }
+    total += cost;
+    state.set(st.varName, st.toVal);
+  }
+  if (!evalRawAst(rawModel.goalAst, state)) {
+    return { ok: false, msg: "Final state does not satisfy Goal Expression." };
+  }
+  if (Math.abs(total - reportedCost) > 1e-7) {
+    return { ok: false, msg: "Cost mismatch: verified " + total + " vs reported " + reportedCost };
+  }
+  return { ok: true, msg: "Plan independently verified (" + steps.length + " steps, cost " + total + ")." };
+}
+
+/* =========================================================================
+   8. PRESETS (semicolon-separated; Preset 1 exercises || directly)
+   ========================================================================= */
+const PRESET_1 = [
+  "# Asymmetric Reversible Lock",
+  "# Optimal 6-step path (cost 11): A(0->1), B(0->1), A(1->0), C(0->1), A(0->1), Y(0->1).",
+  "# Try changing Max Steps to 4: solver switches to the 2-step D->Y fallback (cost 16).",
+  "A ; 0 ; 2  ; TRUE            ; 1  ; TRUE",
+  "B ; 0 ; 2  ; A               ; 10 ; TRUE",
+  "C ; 0 ; 3  ; B AND NOT A     ; 10 ; TRUE",
+  "D ; 0 ; 15 ; TRUE            ; -  ; -",
+  "Y ; 0 ; 1  ; (C AND A) || D  ; -  ; -"
+].join("\n");
+
+const PRESET_2 = [
+  "# Shared-Node Cardinality (ATLEAST/ATMOST/EXACT) + XOR",
+  "# S1 and S2 start True. Turning off S1 (cost 2) helps both G1 and G2.",
+  "# Optimal: S1(1->0), X1(0->1), X3(0->1), G1(0->1), G2(0->1), Y(0->1) -> 6 steps, cost 9.",
+  "S1 ; 1 ; 5 ; TRUE                                       ; 2 ; TRUE",
+  "S2 ; 1 ; 5 ; TRUE                                       ; 4 ; TRUE",
+  "X1 ; 0 ; 3 ; TRUE                                       ; 1 ; TRUE",
+  "X2 ; 0 ; 4 ; TRUE                                       ; 1 ; TRUE",
+  "X3 ; 0 ; 2 ; X1                                         ; 1 ; TRUE",
+  "X4 ; 0 ; 6 ; TRUE                                       ; 1 ; TRUE",
+  "G1 ; 0 ; 1 ; ATLEAST(2, X1, X2, X3) AND ATMOST(1, S1, S2) ; - ; -",
+  "G2 ; 0 ; 1 ; XOR(X1, X4) AND EXACT(1, S1, S2)           ; - ; -",
+  "Y  ; 0 ; 0 ; G1 AND G2                                  ; - ; -"
+].join("\n");
+
+function build80NodePreset() {
+  let seed = 20261217 >>> 0;
+  function rand() {
+    seed = (seed + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  function rInt(lo, hi) { return lo + Math.floor(rand() * (hi - lo + 1)); }
+  function nm(i) { return "N" + (i < 10 ? "0" + i : String(i)); }
+
+  const lines = [
+    "# 80-Node Layered Network (mixed AND/OR/NOT/XOR/ATLEAST/ATMOST + reversible shortcut)",
+    "# 79 internal nodes (N00..N78) + target Y."
+  ];
+  for (let i = 0; i < 20; i++) {
+    const init = i < 3 ? 1 : 0;
+    const cPos = i === 4 ? 2 : rInt(5, 16);
+    const cNeg = i === 0 ? 1 : rInt(3, 9);
+    lines.push(nm(i) + " ; " + init + " ; " + cPos + " ; TRUE ; " + cNeg + " ; TRUE");
+  }
+  for (let i = 20; i < 50; i++) {
+    if (i === 20) {
+      lines.push("N20 ; 0 ; 2 ; N04 AND NOT N00 ; 5 ; TRUE");
+      continue;
+    }
+    if (i === 21) {
+      lines.push("N21 ; 0 ; 2 ; N20 AND N00 ; 5 ; TRUE");
+      continue;
+    }
+    const a = nm(rInt(0, 19)), b = nm(rInt(0, 19)), c = nm(rInt(0, 19));
+    const kind = i % 5;
+    let dep;
+    if (kind === 0) dep = a + " AND " + b;
+    else if (kind === 1) dep = "ATLEAST(2, " + a + ", " + b + ", " + c + ")";
+    else if (kind === 2) dep = "XOR(" + a + ", " + b + ") AND NOT N01";
+    else if (kind === 3) dep = "(" + a + " OR " + b + ") AND ATMOST(1, N00, N01, N02)";
+    else dep = a + " AND NOT " + b;
+    lines.push(nm(i) + " ; 0 ; " + rInt(3, 12) + " ; " + dep + " ; " + rInt(4, 10) + " ; TRUE");
+  }
+  for (let i = 50; i < 79; i++) {
+    if (i === 50) {
+      lines.push("N50 ; 0 ; 1 ; N21 AND N04 ; 6 ; TRUE");
+      continue;
+    }
+    const a = nm(rInt(20, 49)), b = nm(rInt(20, 49)), c = nm(rInt(20, 49));
+    const dep = (i % 2 === 0)
+      ? ("ATLEAST(2, " + a + ", " + b + ", " + c + ")")
+      : (a + " AND " + b);
+    lines.push(nm(i) + " ; 0 ; " + rInt(4, 14) + " ; " + dep + " ; - ; -");
+  }
+  lines.push("Y   ; 0 ; 1 ; N50 || N55 || N62 || N70 ; - ; -");
+  return lines.join("\n");
+}
+
+/* =========================================================================
+   9. SAFE DOM RENDERING (text goes in through textContent and createElement only)
+   ========================================================================= */
+const elGoal = document.getElementById("goalInput");
+const elMaxSteps = document.getElementById("maxStepsInput");
+const elTimeout = document.getElementById("timeoutInput");
+const elMaxStates = document.getElementById("maxStatesInput");
+const elRules = document.getElementById("rulesInput");
+const elBtnSolve = document.getElementById("btnSolve");
+const elBtnStop = document.getElementById("btnStop");
+const elLive = document.getElementById("liveStatus");
+const elOut = document.getElementById("outputRoot");
+
+let activeHandle = null;
+
+function clearNode(node) {
+  while (node.firstChild) node.removeChild(node.firstChild);
+}
+
+function mk(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function fmtNum(x) {
+  if (x === null || x === undefined) return "\u2014";
+  if (x >= INF * 0.5) return "\u221E";
+  return Number.isInteger(x) ? String(x) : x.toFixed(4).replace(/\.?0+$/, "");
+}
+
+function renderError(msg) {
+  clearNode(elOut);
+  elOut.appendChild(mk("div", "errbox", "Input Error:\n" + msg));
+}
+
+function renderResult(res, rawModel, maxSteps) {
+  clearNode(elOut);
+
+  const header = mk("div", "row");
+  let badgeCls = "b-info";
+  if (res.status === "OPTIMAL") badgeCls = "b-ok";
+  else if (res.status === "INFEASIBLE") badgeCls = "b-err";
+  else badgeCls = "b-warn";
+  header.appendChild(mk("span", "badge " + badgeCls, res.status));
+
+  if (res.cost !== null) {
+    const v = verifyPlan(rawModel, res.steps, res.cost, maxSteps);
+    header.appendChild(mk("span", "badge " + (v.ok ? "b-ok" : "b-err"), v.ok ? "VERIFIED" : "VERIFY FAILED"));
+    if (!v.ok) header.appendChild(mk("div", "errbox", v.msg));
+  }
+  elOut.appendChild(header);
+
+  if (res.reason) {
+    elOut.appendChild(mk("p", "sub", res.reason));
+  }
+
+  const stats = mk("div", "stats");
+  function addStat(k, v) {
+    const box = mk("div", "stat");
+    box.appendChild(mk("div", "k", k));
+    box.appendChild(mk("div", "v", v));
+    stats.appendChild(box);
+  }
+  addStat("Total Cost", fmtNum(res.cost));
+  addStat("Lower Bound", fmtNum(res.lowerBound));
+  addStat("Steps", res.cost !== null ? String(res.steps.length) : "\u2014");
+  addStat("Time", res.elapsedMs.toFixed(1) + " ms");
+  addStat("Expanded", String(res.expanded));
+  addStat("Active / Total", res.activeVars + " / " + res.origVars);
+  elOut.appendChild(stats);
+
+  if (res.cost !== null) {
+    if (res.steps.length === 0) {
+      elOut.appendChild(mk("p", "", "Goal is already satisfied in the initial state (0 transitions)."));
+    } else {
+      const tbl = mk("table");
+      const thead = mk("thead");
+      const hr = mk("tr");
+      ["#", "Node", "Flip", "Step Cost", "Cumulative"].forEach(function (h) {
+        hr.appendChild(mk("th", "", h));
+      });
+      thead.appendChild(hr);
+      tbl.appendChild(thead);
+
+      const tbody = mk("tbody");
+      for (let i = 0; i < res.steps.length; i++) {
+        const s = res.steps[i];
+        const tr = mk("tr");
+        tr.appendChild(mk("td", "", String(i + 1)));
+        tr.appendChild(mk("td", "", s.varName));
+        tr.appendChild(mk("td", "", (s.fromVal ? "T" : "F") + " -> " + (s.toVal ? "T" : "F")));
+        tr.appendChild(mk("td", "", fmtNum(s.stepCost)));
+        tr.appendChild(mk("td", "", fmtNum(s.cumCost)));
+        tbody.appendChild(tr);
+      }
+      tbl.appendChild(tbody);
+      elOut.appendChild(tbl);
+    }
+  }
+}
+
+// Reads a whole-number setting, and refuses anything outside its stated range with a clear message.
+function readSetting(el, label, lo, hi) {
+  const text = el.value.trim();
+  const v = /^\d{1,7}$/.test(text) ? Number(text) : NaN;
+  if (!(v >= lo && v <= hi)) {
+    throw new Error(label + " must be a whole number from " + lo + " to " + hi + ".");
+  }
+  return v;
+}
+
+function setRunning(running) {
+  elBtnSolve.disabled = running;
+  elBtnStop.disabled = !running;
+  if (!running) elLive.textContent = "";
+}
+
+document.getElementById("btnPreset1").addEventListener("click", function () {
+  elRules.value = PRESET_1;
+  elGoal.value = "Y";
+  elMaxSteps.value = "10";
+});
+
+document.getElementById("btnPreset2").addEventListener("click", function () {
+  elRules.value = PRESET_2;
+  elGoal.value = "Y";
+  elMaxSteps.value = "10";
+});
+
+document.getElementById("btnPreset3").addEventListener("click", function () {
+  elRules.value = build80NodePreset();
+  elGoal.value = "Y";
+  elMaxSteps.value = "10";
+});
+
+elBtnStop.addEventListener("click", function () {
+  if (activeHandle) activeHandle.cancel(false);
+});
+
+elBtnSolve.addEventListener("click", function () {
+  if (activeHandle) { activeHandle.cancel(true); activeHandle = null; }
+  let maxSteps, timeoutMs, maxStates, rawModel, compiled;
+  try {
+    maxSteps = readSetting(elMaxSteps, "Max Steps", 1, HARD_MAX_STEPS);
+    timeoutMs = readSetting(elTimeout, "Timeout ms", MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
+    maxStates = readSetting(elMaxStates, "Max States", MIN_STATES, HARD_MAX_STATES);
+    rawModel = parseModel(elRules.value, elGoal.value);
+    compiled = compileModel(rawModel);
+  } catch (err) {
+    renderError(err.message || String(err));
+    return;
+  }
+
+  setRunning(true);
+  clearNode(elOut);
+  elOut.appendChild(mk("p", "sub", "Searching..."));
+
+  let doneSync = false;
+  let handle;
+  try {
+    handle = startSolver(
+      compiled,
+      rawModel,
+      { maxSteps: maxSteps, timeoutMs: timeoutMs, maxStates: maxStates },
+      function (expanded, uniqueStates, ms, bestG) {
+        elLive.textContent = "Expanded " + expanded + " | States " + uniqueStates + " | " + ms + " ms" +
+          (bestG !== null ? (" | Incumbent " + fmtNum(bestG)) : "");
+      },
+      function (res) {
+        doneSync = true;
+        activeHandle = null;
+        setRunning(false);
+        renderResult(res, rawModel, maxSteps);
+      }
+    );
+  } catch (err) {
+    // For example, the browser could not set aside memory for the search tables.
+    setRunning(false);
+    renderError("Could not start the search: " + (err.message || String(err)));
+    return;
+  }
+  if (!doneSync) activeHandle = handle;
+});
+
+elRules.value = PRESET_1;
+</script>
+</body>
+</html>

@@ -1,0 +1,82 @@
+# Runs the tests on GitHub's computers whenever the code changes.
+# Actions are pinned to exact commits, so a changed tag cannot slip in different code.
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  node-only:
+    # The page's safety rules, the solver against brute force, the limits and the documents.
+    # Then nine faults are put into copies of the page, to check that the tests catch each one.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm test
+      - run: node tests/faults.mjs
+
+  browsers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx playwright install --with-deps ${{ matrix.engine }}
+      # The full output is in the log. A short report also goes on the run's summary page.
+      - name: Browser tests
+        shell: bash
+        env:
+          ENGINES: ${{ matrix.engine }}
+        run: |
+          set +e
+          npm run test:browser > output.txt 2>&1
+          status=$?
+          cat output.txt
+          {
+            echo "### Browser tests: $ENGINES"
+            echo '```'
+            grep -E '^ *(not ok|ok) |^# (pass|fail)|^# \\# |error:' output.txt | head -100
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+  live-page:
+    # After a push to main, GitHub Pages publishes the site. This waits until the live page is
+    # byte-for-byte the committed index.html. The query string asks the cache for a fresh copy.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait for the live page to match index.html
+        run: |
+          for try in $(seq 1 30); do
+            if curl --fail --silent --show-error --max-time 30 -o live.html "https://wzhang40.github.io/boolean-cost-solver/?commit=$GITHUB_SHA" && cmp -s index.html live.html; then
+              echo "The live page matches index.html: sha256 $(sha256sum < index.html | cut -c1-64)"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "The live page still differs from index.html after 10 minutes"
+          exit 1
